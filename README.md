@@ -38,7 +38,7 @@ pi install ~/path/to/pi-speak   # local path — pi loads it in place, no copy
 
 (Without `setup.sh`, the first dictation runs it for you.)
 
-Point `SPEAK_DEVICE` at your mic if it isn't the system default — an ALSA name
+Point `"device"` in the config at your mic if it isn't the system default — an ALSA name
 on Linux (`aplay -l` lists them). All settings live in
 `~/.config/pi-speak/config.json` — read on every dictation, so edits apply on
 the next Alt+V without a reload:
@@ -68,7 +68,7 @@ in `extensions/speak.ts`).
 dictation, ~0.16 s model load) → JSON events on stdout (live partials,
 end-of-turn scores, final text) → `pi.sendUserMessage`. The "cleanup" is the
 model's own full-context second pass over the finished recording, plus context
-biasing from `SPEAK_CONTEXT`. No external services, no Python.
+biasing from the config `context`. No external services, no Python.
 
 `stt.py` is the older whisper-based transcriber, kept as a standalone tool for
 file transcription (see `AGENTS.md`).

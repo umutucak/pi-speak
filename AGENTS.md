@@ -51,7 +51,7 @@ ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", confi
    help. Model pack: `en-ru-uk.tzf` (31.9 MiB) — the benchmark's English row.
    peak RSS ~85 MB.
 
-5. **Mic:** ffmpeg input is ALSA `default` on Linux; `SPEAK_DEVICE` overrides.
+5. **Mic:** ffmpeg input is ALSA `default` on Linux; config `device` overrides (env SPEAK_DEVICE is a fallback).
    ffmpeg is SIGKILLed on end; PCM is piped straight into tasr's stdin, so
    there is no temp file to finalize or clean.
 
