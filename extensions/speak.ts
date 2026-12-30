@@ -192,7 +192,7 @@ async function speak(ctx: ExtensionContext): Promise<void> {
   try {
     await ensureBuilt(ctx);
 
-    proc = spawn(BIN, { stdio: ["pipe", "pipe", "inherit"] });
+    proc = spawn(BIN, { stdio: ["pipe", "pipe", "ignore"] });
     outBuf = "";
     proc.stdout!.on("data", (chunk: Buffer) => {
       outBuf += chunk.toString();
