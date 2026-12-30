@@ -13,10 +13,10 @@
  * second-pass cleanup lives inside the ASR model.
  *
  * Config: ~/.config/pi-speak/config.json — keys: quietMs, device, context, key (the
- * activation shortcut, e.g. "alt+v", "f2", "ctrl+alt+s"; needs a /reload to change).
- * quietMs/device/context are read on every dictation — edits apply on the next Alt+V
- * without a reload. Env vars SPEAK_QUIET_MS / SPEAK_DEVICE / SPEAK_CONTEXT work as
- * fallbacks.
+ * activation shortcut(s): one pi key-syntax string or an array, e.g. ["alt+v",
+ * "ctrl+space"]; needs a /reload to change). quietMs/device/context are read on every
+ * dictation — edits apply on the next dictation without a reload. Env vars
+ * SPEAK_QUIET_MS / SPEAK_DEVICE / SPEAK_CONTEXT work as fallbacks.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -316,15 +316,25 @@ async function speak(ctx: ExtensionContext): Promise<void> {
 export default function (pi: ExtensionAPI) {
   api = pi;
   const describe = "Dictate: record from mic, auto-send after a pause, send";
-  // Shortcut key from the config file; needs a /reload to change (unlike quietMs).
+  // Shortcut key(s) from the config file: "key" takes one pi key-syntax string or an
+  // array of them. Needs a /reload to change (unlike quietMs).
   const raw = readRawConfig();
-  const key = typeof raw?.key === "string" && raw.key ? raw.key : "alt+v";
-  try {
-    pi.registerShortcut(key, {
-      description: describe,
-      handler: (ctx) => void speak(ctx),
-    });
-  } catch {
+  const keyCfg = raw?.key;
+  const keys = Array.isArray(keyCfg)
+    ? keyCfg.filter((k): k is string => typeof k === "string")
+    : typeof keyCfg === "string"
+      ? [keyCfg]
+      : ["alt+v"];
+  let registered = 0;
+  for (const k of keys) {
+    try {
+      pi.registerShortcut(k, { description: describe, handler: (ctx) => void speak(ctx) });
+      registered++;
+    } catch {
+      /* invalid key string — skip it */
+    }
+  }
+  if (registered === 0) {
     pi.registerShortcut("alt+v", {
       description: describe,
       handler: (ctx) => void speak(ctx),

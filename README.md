@@ -51,11 +51,11 @@ the next Alt+V without a reload:
 cuts you off while thinking, lower it if sending feels slow; clamped 300–15000)
 - `device` — ALSA mic name (`aplay -l` lists them)
 - `context` — `";"`-separated vocabulary biasing
-- `key` — activation shortcut in pi's key syntax (default `"alt+v"`; e.g.
-`"f2"`, `"ctrl+alt+s"`, `"alt+,"`). **Needs a `/reload` to change** — unlike the
-others, the shortcut is registered once at extension load. Note: a plain Alt
-keypress cannot be a trigger — terminals send it as the ESC byte, so it is
-indistinguishable from Escape.
+- `key` — activation shortcut(s) in pi's key syntax (default `"alt+v"`): one
+string or an array, e.g. `["alt+v", "ctrl+space"]`. **Needs a `/reload` to
+change** — unlike the others, shortcuts are registered once at extension load.
+Note: a plain Alt keypress cannot be a trigger — terminals send it as the ESC
+byte, so it is indistinguishable from Escape.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` work as fallbacks.
 
