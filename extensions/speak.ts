@@ -2,9 +2,10 @@
  * pi-speak — dictate prompts into pi, powered by tinyasr (on-device INT4 Zipformer).
  *
  * Alt+V (or /speak): starts recording and streams live partial text into a widget
- * below the editor. tinyasr's end-of-turn head fires at pauses; when the pause
- * score passes the threshold and stays quiet for the grace period, recording ends
- * by itself and the text is sent — no manual stop. Alt+V again force-sends, ESC
+ * below the editor. The recording ends itself after a fixed window of total silence
+ * (~2.5 s — SPEAK_QUIET_MS), so the message always lands a few seconds after you stop
+ * talking. No score gate: measured EOU probabilities overlap between sentence finals
+ * and thinking pauses, so a p-threshold cannot be reliable. Alt+V force-sends, ESC
  * cancels.
  *
  * Pipeline: ffmpeg (mic → 16 kHz f32le) piped into `tasr` (Rust, ../target/release),
@@ -13,7 +14,7 @@
  *
  * Mic: system default (ALSA "default" on Linux); override with SPEAK_DEVICE.
  * Vocabulary biasing: SPEAK_CONTEXT, ";"-separated phrases.
- * End-of-turn tuning: SPEAK_EOU_P (min score, default 0.75), SPEAK_EOU_GRACE_MS (default 650).
+ * Auto-send timing: SPEAK_QUIET_MS (default 2500).
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -25,8 +26,7 @@ const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
 const BIN = path.join(ROOT, "target", "release", "tasr");
 const SETUP = path.join(ROOT, "setup.sh");
 const FFMPEG_INPUT = ["-f", "alsa", "-i", process.env.SPEAK_DEVICE ?? "default"];
-const EOU_P = Number(process.env.SPEAK_EOU_P ?? 0.65); // min end-of-turn score to start the grace timer
-const EOU_GRACE_MS = Number(process.env.SPEAK_EOU_GRACE_MS ?? 650); // quiet time after an EOU before auto-send
+const QUIET_MS = Number(process.env.SPEAK_QUIET_MS ?? 2500); // total silence before auto-send
 
 // --- live widget below the editor (set once per session, updated in place) ---
 class SpeakWidget implements Component {
@@ -69,30 +69,30 @@ let outBuf = "";
 let hadSpeech = false;
 let finishing = false;
 let lastActivity = 0;
-let pendingEou = false;
-let graceTimer: ReturnType<typeof setTimeout> | undefined;
+let quietTimer: ReturnType<typeof setTimeout> | undefined;
 let resolveFinal: ((text: string) => void) | undefined;
 let rejectFinal: ((e: Error) => void) | undefined;
 
 function clearTimer(): void {
-  if (graceTimer) {
-    clearTimeout(graceTimer);
-    graceTimer = undefined;
+  if (quietTimer) {
+    clearTimeout(quietTimer);
+    quietTimer = undefined;
   }
 }
 
-// (Re-)arm the auto-send grace timer. Every tasr event re-arms it while an EOU is
-// pending, because trailing tail partials keep arriving after the EOU itself — a
-// one-shot timer would fire, fail the quiet-check, and never send.
-function armGrace(ctx: ExtensionContext): void {
+// Reliability over latency: send after a fixed window of total silence, no score gate —
+// measured EOU probabilities overlap between finals (0.74–0.79) and thinking pauses
+// (0.54–0.76), so p cannot separate them. Any tasr event re-arms the window (trailing
+// tail partials arrive after speech stops). Once speech was heard, the message always
+// lands within ~QUIET_MS + tail-drain of the speaker stopping.
+function armQuiet(ctx: ExtensionContext): void {
   clearTimer();
-  graceTimer = setTimeout(() => {
-    if (!finishing && Date.now() - lastActivity >= EOU_GRACE_MS) {
-      pendingEou = false;
-      log("auto-send");
+  quietTimer = setTimeout(() => {
+    if (!finishing && hadSpeech && Date.now() - lastActivity >= QUIET_MS) {
+      log("auto-send (quiet window)");
       void stopAndSend(ctx);
     }
-  }, EOU_GRACE_MS + 20);
+  }, QUIET_MS + 20);
 }
 
 const LOG = path.join(process.env.HOME ?? "/tmp", ".cache", "pi-speak.log");
@@ -112,7 +112,6 @@ function cleanup(): void {
   outBuf = "";
   hadSpeech = false;
   finishing = false;
-  pendingEou = false;
   resolveFinal = undefined;
   rejectFinal = undefined;
   busy = false;
@@ -125,7 +124,7 @@ function cancel(ctx: ExtensionContext): void {
   reject?.(new Error("cancelled"));
 }
 
-// The recording ends itself on a confident end-of-turn pause; Alt+V force-sends.
+// The recording ends itself after the quiet window; Alt+V force-sends.
 async function stopAndSend(ctx: ExtensionContext): Promise<void> {
   if (finishing || !busy) return;
   finishing = true;
@@ -176,18 +175,17 @@ function onLine(ctx: ExtensionContext, line: string): void {
     const text = (ev.text ?? "").trim();
     if (text) hadSpeech = true;
     speakWidget.set([text ? `  ● ${text}…` : "  ● listening…", "  alt+v send · esc cancel"]);
-    if (pendingEou) armGrace(ctx); // trailing partial after an EOU: restart the quiet window
+    if (hadSpeech) armQuiet(ctx);
     return;
   }
   if (ev.type === "final") {
     resolveFinal?.((ev.text ?? "").trim());
     return;
   }
-  if (ev.type === "eou" && !finishing && hadSpeech && (ev.p ?? 0) >= EOU_P) {
+  if (ev.type === "eou" && !finishing) {
     lastActivity = Date.now();
-    pendingEou = true;
     log(`eou p=${ev.p} at=${ev.at}`);
-    armGrace(ctx);
+    if (hadSpeech) armQuiet(ctx);
   }
 }
 
@@ -213,7 +211,6 @@ async function speak(ctx: ExtensionContext): Promise<void> {
   busy = true;
   hadSpeech = false;
   finishing = false;
-  pendingEou = false;
   lastActivity = Date.now();
   try {
     await ensureBuilt(ctx);
@@ -253,7 +250,7 @@ async function speak(ctx: ExtensionContext): Promise<void> {
 
 export default function (pi: ExtensionAPI) {
   api = pi;
-  const describe = "Dictate: record from mic, auto-end on end-of-turn, send";
+  const describe = "Dictate: record from mic, auto-send after a pause, send";
   pi.registerShortcut(Key.alt("v"), {
     description: describe,
     handler: (ctx) => void speak(ctx),

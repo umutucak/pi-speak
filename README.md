@@ -4,8 +4,9 @@ Dictate your prompts to `pi` instead of typing them.
 
 Press **Alt+V** (or `/speak`) and talk. Transcription is fully on-device
 ([tinyasr](https://github.com/dkaraush/tinyasr), INT4 Zipformer, ~32 MB), and the
-recording **ends itself**: the model's end-of-turn head detects when you stopped
-talking. Live text appears below the editor while you speak.
+recording **ends itself**: once you've spoken, ~2.5 s of silence sends the
+message — a few seconds after you stop talking, always. Live text appears below
+the editor while you speak.
 
 - **Alt+V** again — stop and send immediately (skip the end-of-turn wait)
 - **ESC** — cancel
@@ -38,9 +39,9 @@ pi install ~/path/to/pi-speak   # local path — pi loads it in place, no copy
 (Without `setup.sh`, the first dictation runs it for you.)
 
 Point `SPEAK_DEVICE` at your mic if it isn't the system default — an ALSA name
-on Linux (`aplay -l` lists them). Tuning: `SPEAK_EOU_P` (end-of-turn score
-threshold, default `0.65`; raise it if it cuts you off, lower it if it waits too
-long) and `SPEAK_EOU_GRACE_MS` (default `650`).
+on Linux (`aplay -l` lists them). Tuning: `SPEAK_QUIET_MS` (silence that ends the
+recording, default `2500`; raise it if it cuts you off while thinking, lower it
+if sending feels slow).
 
 Works on Linux; untested on macOS (add an avfoundation branch to `FFMPEG_INPUT`
 in `extensions/speak.ts`).

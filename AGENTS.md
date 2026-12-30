@@ -17,7 +17,7 @@ casing and accuracy; `SPEAK_CONTEXT` biases vocabulary.
 ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", SPEAK_DEVICE overrides)
   → tasr (Rust, src/tasr.rs, one-shot per dictation; tinyasr INT4 Zipformer, ~/.cache/tinyasr/en.tzf)
   → JSON lines on stdout: partial / eou / final
-  → extension auto-ends on eou(p ≥ SPEAK_EOU_P, quiet ≥ SPEAK_EOU_GRACE_MS)
+  → extension auto-ends after SPEAK_QUIET_MS (2500) of total silence
   → pi.sendUserMessage(text)   # if editor had text, it's prepended and both are sent
 ```
 
@@ -30,13 +30,14 @@ ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", SPEAK
    Context biasing (`Session::set_context_phrases`, env `SPEAK_CONTEXT`,
    ";"-separated) is the vocabulary lever ("vllam"→"vLLM" class).
 
-2. **End-of-turn (EOU) tuning.** tinyasr emits `{"type":"eou","p":...}` at
-   pauses; p > 0.5 means "speaker finished". The extension requires
-   `p ≥ 0.65` (env `SPEAK_EOU_P`) plus `650 ms` of quiet (`SPEAK_EOU_GRACE_MS`)
-   before auto-sending, reset by any new partial. On Umut's voice (2026-12-30):
-   real final pauses score 0.74–0.79, mid-thought thinking pauses ~0.54, dramatic
-   sentence pauses up to 0.88 — 0.65 separates finals from thinking pauses. Raise
-   it if it cuts people off, lower it if it waits too long; Alt+V always force-sends.
+2. **Auto-send is a quiet window, not a score gate.** The extension sends after
+   `SPEAK_QUIET_MS` (default 2500) of total silence once speech was heard; every
+   tasr event re-arms the window (tail partials drain after speech stops, so the
+   real feel is ~3–4 s). The model's EOU head is logged
+   (`~/.cache/pi-speak.log`) but NOT used as a gate: measured on Umut's voice,
+   its probabilities overlap — real finals 0.74–0.79, thinking pauses 0.54–0.76 —
+   so no threshold is reliable. Umut explicitly prefers reliability over speed.
+   Alt+V force-sends immediately.
 
 3. **One-shot, no daemon — deliberately.** The old whisper daemon existed
    because whisper's load was ~0.7 s. tinyasr loads in ~0.16 s, so per-dictation
