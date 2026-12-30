@@ -216,7 +216,6 @@ async function speak(ctx: ExtensionContext): Promise<void> {
     await new Promise((r) => setTimeout(r, 300));
     if (rec.exitCode !== null) throw new Error(`mic failed to open (device ${process.env.SPEAK_DEVICE ?? "default"})`);
     rec.stdout!.pipe(proc.stdin!);
-    rec.stdin!.on("error", () => {}); // tasr gone early → EPIPE is expected
     speakWidget.set(["  ● listening…", "  alt+v send · esc cancel"]);
   } catch (e) {
     cancel(ctx);
