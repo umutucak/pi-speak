@@ -44,13 +44,18 @@ on Linux (`aplay -l` lists them). All settings live in
 the next Alt+V without a reload:
 
 ```json
-{ "quietMs": 2500, "device": "default", "context": "pi;vLLM;strata" }
+{ "quietMs": 2500, "device": "default", "context": "pi;vLLM;strata", "key": "alt+v" }
 ```
 
 - `quietMs` — silence that ends the recording (default `2500`; raise it if it
 cuts you off while thinking, lower it if sending feels slow; clamped 300–15000)
 - `device` — ALSA mic name (`aplay -l` lists them)
 - `context` — `";"`-separated vocabulary biasing
+- `key` — activation shortcut in pi's key syntax (default `"alt+v"`; e.g.
+`"f2"`, `"ctrl+alt+s"`, `"alt+,"`). **Needs a `/reload` to change** — unlike the
+others, the shortcut is registered once at extension load. Note: a plain Alt
+keypress cannot be a trigger — terminals send it as the ESC byte, so it is
+indistinguishable from Escape.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` work as fallbacks.
 

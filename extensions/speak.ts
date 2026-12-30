@@ -12,16 +12,18 @@
  * which emits JSON events on stdout. No LLM cleanup, no daemon, no Python — the
  * second-pass cleanup lives inside the ASR model.
  *
- * Config: ~/.config/pi-speak/config.json (keys: quietMs, device, context), read on
- * every dictation — edits apply on the next Alt+V, no reload needed. Env vars
- * SPEAK_QUIET_MS / SPEAK_DEVICE / SPEAK_CONTEXT work as fallbacks.
+ * Config: ~/.config/pi-speak/config.json — keys: quietMs, device, context, key (the
+ * activation shortcut, e.g. "alt+v", "f2", "ctrl+alt+s"; needs a /reload to change).
+ * quietMs/device/context are read on every dictation — edits apply on the next Alt+V
+ * without a reload. Env vars SPEAK_QUIET_MS / SPEAK_DEVICE / SPEAK_CONTEXT work as
+ * fallbacks.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Key, truncateToWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { truncateToWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
 const BIN = path.join(ROOT, "target", "release", "tasr");
@@ -40,28 +42,33 @@ interface SpeakConfig {
   context?: string;
 }
 
+// Raw config read without a context (needed for the shortcut key at load time).
+function readRawConfig(): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 function readConfig(ctx: ExtensionContext): SpeakConfig {
   const quietMs = (raw: unknown, fallback: number): number => {
     const n = Number(raw);
     return Number.isFinite(n) && n >= 300 && n <= 15000 ? n : fallback;
   };
-  try {
-    const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+  const raw = readRawConfig();
+  if (raw) {
     return {
       quietMs: quietMs(raw.quietMs, quietMs(process.env.SPEAK_QUIET_MS, 2500)),
       device: typeof raw.device === "string" ? raw.device : process.env.SPEAK_DEVICE,
       context: typeof raw.context === "string" ? raw.context : process.env.SPEAK_CONTEXT,
     };
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-      ctx.ui.notify(`pi-speak: unreadable config (${CONFIG_PATH}), using env/defaults`, "error");
-    }
-    return {
-      quietMs: quietMs(process.env.SPEAK_QUIET_MS, 2500),
-      device: process.env.SPEAK_DEVICE,
-      context: process.env.SPEAK_CONTEXT,
-    };
   }
+  return {
+    quietMs: quietMs(process.env.SPEAK_QUIET_MS, 2500),
+    device: process.env.SPEAK_DEVICE,
+    context: process.env.SPEAK_CONTEXT,
+  };
 }
 
 let quietMs = 2500; // set per dictation from readConfig(); used by armQuiet
@@ -309,10 +316,20 @@ async function speak(ctx: ExtensionContext): Promise<void> {
 export default function (pi: ExtensionAPI) {
   api = pi;
   const describe = "Dictate: record from mic, auto-send after a pause, send";
-  pi.registerShortcut(Key.alt("v"), {
-    description: describe,
-    handler: (ctx) => void speak(ctx),
-  });
+  // Shortcut key from the config file; needs a /reload to change (unlike quietMs).
+  const raw = readRawConfig();
+  const key = typeof raw?.key === "string" && raw.key ? raw.key : "alt+v";
+  try {
+    pi.registerShortcut(key, {
+      description: describe,
+      handler: (ctx) => void speak(ctx),
+    });
+  } catch {
+    pi.registerShortcut("alt+v", {
+      description: describe,
+      handler: (ctx) => void speak(ctx),
+    });
+  }
   pi.registerCommand("speak", {
     description: describe,
     handler: (_args, ctx) => void speak(ctx),
