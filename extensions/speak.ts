@@ -29,7 +29,7 @@
  * between the two modes mid-session and writes `wakeOnSound` back to the config, so
  * the next session starts in the chosen mode without a /reload. Manual mode flashes
  * the widget for a few seconds as the switch indicator; full-voice mode shows the
- * persistent "waiting for voice" line.
+ * persistent "full-voice mode" line.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -234,7 +234,7 @@ async function stopAndSend(ctx: ExtensionContext): Promise<void> {
   } catch (e) {
     cycleCleanup();
     if (wakeActive) {
-      speakWidget.set(["  ○ waiting for voice…"]);
+      speakWidget.set(["  ○ full-voice mode — just talk"]);
       return;
     }
     speakWidget.clear();
@@ -253,7 +253,7 @@ async function stopAndSend(ctx: ExtensionContext): Promise<void> {
   }
   cycleCleanup();
   if (wakeActive) {
-    speakWidget.set(["  ○ waiting for voice…"]);
+    speakWidget.set(["  ○ full-voice mode — just talk"]);
   } else {
     speakWidget.clear();
   }
@@ -318,7 +318,7 @@ async function startCycle(ctx: ExtensionContext): Promise<void> {
           if (failCount >= 3) {
             stopWake(ctx, "tasr kept dying");
           } else {
-            speakWidget.set(["  ○ waiting for voice…"]);
+            speakWidget.set(["  ○ full-voice mode — just talk"]);
           }
         }
       }
@@ -338,7 +338,7 @@ async function startCycle(ctx: ExtensionContext): Promise<void> {
     if (wakeActive) {
       failCount++;
       if (failCount >= 3) stopWake(ctx, e instanceof Error ? e.message : String(e));
-      else speakWidget.set(["  ○ waiting for voice…"]);
+      else speakWidget.set(["  ○ full-voice mode — just talk"]);
     } else if (!(e instanceof Error && e.message === "cancelled")) {
       ctx.ui.notify(`speak: ${e instanceof Error ? e.message : e}`, "error");
     }
@@ -422,7 +422,7 @@ async function startWake(ctx: ExtensionContext): Promise<void> {
     mic = undefined;
     if (wakeActive && !wakePaused) stopWake(ctx, "mic capture ended");
   });
-  speakWidget.set(["  ○ waiting for voice…"]);
+  speakWidget.set(["  ○ full-voice mode — just talk"]);
 }
 
 // Switch between full-voice (wake on sound) and manual (hotkey) modes. Persists
@@ -437,8 +437,16 @@ function flashMode(lines: string[]): void {
 }
 
 async function setMode(ctx: ExtensionContext, voice: boolean): Promise<void> {
+  clearTimeout(modeFlashTimer); // a stale manual-mode flash must not clobber the wake widget
   if (voice === wakeActive) {
-    ctx.ui.notify(voice ? "pi-speak: already in full-voice mode" : "pi-speak: already in manual mode", "info");
+    // Already there: still show it, so the toggle always gives visible feedback.
+    if (voice) {
+      if (!busy) speakWidget.set(["  ○ full-voice mode — just talk"]);
+      ctx.ui.notify("pi-speak: full-voice mode — just talk", "info");
+    } else {
+      flashMode(["  ○ manual mode — alt+v to dictate"]);
+      ctx.ui.notify("pi-speak: manual mode — alt+v to dictate", "info");
+    }
     return;
   }
   writeConfigKey("wakeOnSound", voice);
@@ -621,7 +629,7 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.onTerminalInput((data) => {
       if (busy && !finishing && data === "\u001b") {
         cancelCurrent();
-        if (wakeActive) speakWidget.set(["  ○ waiting for voice…"]);
+        if (wakeActive) speakWidget.set(["  ○ full-voice mode — just talk"]);
         else ctx.ui.notify("Cancelled", "info");
         return { consume: true };
       }
