@@ -39,7 +39,7 @@ pi install ~/path/to/pi-speak   # local path — pi loads it in place, no copy
 
 Point `SPEAK_DEVICE` at your mic if it isn't the system default — an ALSA name
 on Linux (`aplay -l` lists them). Tuning: `SPEAK_EOU_P` (end-of-turn score
-threshold, default `0.5`; raise it if it cuts you off, lower it if it waits too
+threshold, default `0.65`; raise it if it cuts you off, lower it if it waits too
 long) and `SPEAK_EOU_GRACE_MS` (default `650`).
 
 Works on Linux; untested on macOS (add an avfoundation branch to `FFMPEG_INPUT`
