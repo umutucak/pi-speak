@@ -39,9 +39,20 @@ pi install ~/path/to/pi-speak   # local path — pi loads it in place, no copy
 (Without `setup.sh`, the first dictation runs it for you.)
 
 Point `SPEAK_DEVICE` at your mic if it isn't the system default — an ALSA name
-on Linux (`aplay -l` lists them). Tuning: `SPEAK_QUIET_MS` (silence that ends the
-recording, default `2500`; raise it if it cuts you off while thinking, lower it
-if sending feels slow).
+on Linux (`aplay -l` lists them). All settings live in
+`~/.config/pi-speak/config.json` — read on every dictation, so edits apply on
+the next Alt+V without a reload:
+
+```json
+{ "quietMs": 2500, "device": "default", "context": "pi;vLLM;strata" }
+```
+
+- `quietMs` — silence that ends the recording (default `2500`; raise it if it
+cuts you off while thinking, lower it if sending feels slow; clamped 300–15000)
+- `device` — ALSA mic name (`aplay -l` lists them)
+- `context` — `";"`-separated vocabulary biasing
+
+Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` work as fallbacks.
 
 Works on Linux; untested on macOS (add an avfoundation branch to `FFMPEG_INPUT`
 in `extensions/speak.ts`).

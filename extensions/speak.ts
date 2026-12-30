@@ -3,7 +3,7 @@
  *
  * Alt+V (or /speak): starts recording and streams live partial text into a widget
  * below the editor. The recording ends itself after a fixed window of total silence
- * (~2.5 s — SPEAK_QUIET_MS), so the message always lands a few seconds after you stop
+ * (quietMs, default 2.5 s), so the message always lands a few seconds after you stop
  * talking. No score gate: measured EOU probabilities overlap between sentence finals
  * and thinking pauses, so a p-threshold cannot be reliable. Alt+V force-sends, ESC
  * cancels.
@@ -12,12 +12,13 @@
  * which emits JSON events on stdout. No LLM cleanup, no daemon, no Python — the
  * second-pass cleanup lives inside the ASR model.
  *
- * Mic: system default (ALSA "default" on Linux); override with SPEAK_DEVICE.
- * Vocabulary biasing: SPEAK_CONTEXT, ";"-separated phrases.
- * Auto-send timing: SPEAK_QUIET_MS (default 2500).
+ * Config: ~/.config/pi-speak/config.json (keys: quietMs, device, context), read on
+ * every dictation — edits apply on the next Alt+V, no reload needed. Env vars
+ * SPEAK_QUIET_MS / SPEAK_DEVICE / SPEAK_CONTEXT work as fallbacks.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Key, truncateToWidth, type Component, type TUI } from "@earendil-works/pi-tui";
@@ -25,8 +26,45 @@ import { Key, truncateToWidth, type Component, type TUI } from "@earendil-works/
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
 const BIN = path.join(ROOT, "target", "release", "tasr");
 const SETUP = path.join(ROOT, "setup.sh");
-const FFMPEG_INPUT = ["-f", "alsa", "-i", process.env.SPEAK_DEVICE ?? "default"];
-const QUIET_MS = Number(process.env.SPEAK_QUIET_MS ?? 2500); // total silence before auto-send
+const CONFIG_PATH = path.join(
+  process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"),
+  "pi-speak",
+  "config.json",
+);
+
+// User config, read fresh on every dictation (edits apply on the next Alt+V, no reload).
+// Precedence: config file > env var > default. Keys: quietMs, device, context.
+interface SpeakConfig {
+  quietMs: number;
+  device?: string;
+  context?: string;
+}
+
+function readConfig(ctx: ExtensionContext): SpeakConfig {
+  const quietMs = (raw: unknown, fallback: number): number => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 300 && n <= 15000 ? n : fallback;
+  };
+  try {
+    const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+    return {
+      quietMs: quietMs(raw.quietMs, quietMs(process.env.SPEAK_QUIET_MS, 2500)),
+      device: typeof raw.device === "string" ? raw.device : process.env.SPEAK_DEVICE,
+      context: typeof raw.context === "string" ? raw.context : process.env.SPEAK_CONTEXT,
+    };
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+      ctx.ui.notify(`pi-speak: unreadable config (${CONFIG_PATH}), using env/defaults`, "error");
+    }
+    return {
+      quietMs: quietMs(process.env.SPEAK_QUIET_MS, 2500),
+      device: process.env.SPEAK_DEVICE,
+      context: process.env.SPEAK_CONTEXT,
+    };
+  }
+}
+
+let quietMs = 2500; // set per dictation from readConfig(); used by armQuiet
 
 // --- live widget below the editor (set once per session, updated in place) ---
 class SpeakWidget implements Component {
@@ -88,11 +126,11 @@ function clearTimer(): void {
 function armQuiet(ctx: ExtensionContext): void {
   clearTimer();
   quietTimer = setTimeout(() => {
-    if (!finishing && hadSpeech && Date.now() - lastActivity >= QUIET_MS) {
+    if (!finishing && hadSpeech && Date.now() - lastActivity >= quietMs) {
       log("auto-send (quiet window)");
       void stopAndSend(ctx);
     }
-  }, QUIET_MS + 20);
+  }, quietMs + 20);
 }
 
 const LOG = path.join(process.env.HOME ?? "/tmp", ".cache", "pi-speak.log");
@@ -212,10 +250,15 @@ async function speak(ctx: ExtensionContext): Promise<void> {
   hadSpeech = false;
   finishing = false;
   lastActivity = Date.now();
+  const cfg = readConfig(ctx);
+  quietMs = cfg.quietMs;
   try {
     await ensureBuilt(ctx);
 
-    proc = spawn(BIN, { stdio: ["pipe", "pipe", "ignore"] });
+    proc = spawn(BIN, {
+      stdio: ["pipe", "pipe", "ignore"],
+      env: { ...process.env, SPEAK_CONTEXT: cfg.context ?? "" },
+    });
     outBuf = "";
     proc.stdout!.on("data", (chunk: Buffer) => {
       outBuf += chunk.toString();
@@ -233,11 +276,26 @@ async function speak(ctx: ExtensionContext): Promise<void> {
 
     rec = spawn(
       "ffmpeg",
-      ["-hide_banner", "-loglevel", "error", ...FFMPEG_INPUT, "-ar", "16000", "-ac", "1", "-f", "f32le", "pipe:1"],
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "alsa",
+        "-i",
+        cfg.device ?? "default",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-f",
+        "f32le",
+        "pipe:1",
+      ],
       { stdio: ["ignore", "pipe", "ignore"] },
     );
     await new Promise((r) => setTimeout(r, 300));
-    if (rec.exitCode !== null) throw new Error(`mic failed to open (device ${process.env.SPEAK_DEVICE ?? "default"})`);
+    if (rec.exitCode !== null) throw new Error(`mic failed to open (device ${cfg.device ?? "default"})`);
     rec.stdout!.pipe(proc.stdin!);
     speakWidget.set(["  ● listening…", "  alt+v send · esc cancel"]);
   } catch (e) {
