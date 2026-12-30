@@ -69,6 +69,7 @@ let outBuf = "";
 let hadSpeech = false;
 let finishing = false;
 let lastActivity = 0;
+let pendingEou = false;
 let graceTimer: ReturnType<typeof setTimeout> | undefined;
 let resolveFinal: ((text: string) => void) | undefined;
 let rejectFinal: ((e: Error) => void) | undefined;
@@ -80,6 +81,29 @@ function clearTimer(): void {
   }
 }
 
+// (Re-)arm the auto-send grace timer. Every tasr event re-arms it while an EOU is
+// pending, because trailing tail partials keep arriving after the EOU itself — a
+// one-shot timer would fire, fail the quiet-check, and never send.
+function armGrace(ctx: ExtensionContext): void {
+  clearTimer();
+  graceTimer = setTimeout(() => {
+    if (!finishing && Date.now() - lastActivity >= EOU_GRACE_MS) {
+      pendingEou = false;
+      log("auto-send");
+      void stopAndSend(ctx);
+    }
+  }, EOU_GRACE_MS + 20);
+}
+
+const LOG = path.join(process.env.HOME ?? "/tmp", ".cache", "pi-speak.log");
+function log(msg: string): void {
+  try {
+    fs.appendFileSync(LOG, `${new Date().toISOString()} ${msg}\n`);
+  } catch {
+    /* diagnostics only */
+  }
+}
+
 function cleanup(): void {
   clearTimer();
   rec?.kill("SIGKILL");
@@ -88,6 +112,7 @@ function cleanup(): void {
   outBuf = "";
   hadSpeech = false;
   finishing = false;
+  pendingEou = false;
   resolveFinal = undefined;
   rejectFinal = undefined;
   busy = false;
@@ -151,6 +176,7 @@ function onLine(ctx: ExtensionContext, line: string): void {
     const text = (ev.text ?? "").trim();
     if (text) hadSpeech = true;
     speakWidget.set([text ? `  ● ${text}…` : "  ● listening…", "  alt+v send · esc cancel"]);
+    if (pendingEou) armGrace(ctx); // trailing partial after an EOU: restart the quiet window
     return;
   }
   if (ev.type === "final") {
@@ -159,10 +185,9 @@ function onLine(ctx: ExtensionContext, line: string): void {
   }
   if (ev.type === "eou" && !finishing && hadSpeech && (ev.p ?? 0) >= EOU_P) {
     lastActivity = Date.now();
-    clearTimer();
-    graceTimer = setTimeout(() => {
-      if (!finishing && Date.now() - lastActivity >= EOU_GRACE_MS) void stopAndSend(ctx);
-    }, EOU_GRACE_MS + 20);
+    pendingEou = true;
+    log(`eou p=${ev.p} at=${ev.at}`);
+    armGrace(ctx);
   }
 }
 
@@ -188,6 +213,7 @@ async function speak(ctx: ExtensionContext): Promise<void> {
   busy = true;
   hadSpeech = false;
   finishing = false;
+  pendingEou = false;
   lastActivity = Date.now();
   try {
     await ensureBuilt(ctx);
