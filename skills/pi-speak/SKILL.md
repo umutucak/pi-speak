@@ -25,8 +25,12 @@ the next dictation, no reload — except `key`):
 - `key` — activation shortcut(s), pi key syntax, string or array. Registered at
   extension load, so **needs `/reload`**. A bare Alt press cannot work (terminals
   send it as the ESC byte).
-- `logPrompts` — default true; appends every dictation to
-  `~/.local/share/pi-speak/prompts.jsonl` (`ts`, `text`, `silenceMs`).
+- `logPrompts` — default `true`; appends every dictation (text + measured silence)
+  to `~/.local/share/pi-speak/prompts.jsonl`.
+- `wakeOnSound` (default false; needs `/reload` to start/stop) — no hotkey: an RMS
+  monitor (`wakeDb` default −45, `wakeMs` default 250) triggers the ASR cycle on
+  sustained sound; the last 1.5 s of audio are pre-fed so nothing is clipped. The
+  shortcut pauses/resumes; the widget shows when the listener is armed.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` are fallbacks.
 

@@ -44,11 +44,12 @@ on Linux (`aplay -l` lists them). All settings live in
 the next Alt+V without a reload:
 
 ```json
-{ "quietMs": 2500, "device": "default", "context": "pi;vLLM;strata", "key": "alt+v" }
+{ "quietMs": 2000, "device": "default", "context": "pi;vLLM;strata", "key": ["alt+v", "ctrl+space"], "wakeOnSound": true }
 ```
 
-- `quietMs` — true mic silence (audio seconds) that ends the recording (default `2500`; raise it if it
-cuts you off while thinking, lower it if sending feels slow; clamped 300–15000)
+- `quietMs` — true mic silence (audio seconds) that ends the recording (default `2500`;
+raise it if it cuts you off while thinking, lower it if sending feels slow;
+clamped 300–15000)
 - `device` — ALSA mic name (`aplay -l` lists them)
 - `context` — `";"`-separated vocabulary biasing
 - `key` — activation shortcut(s) in pi's key syntax (default `"alt+v"`): one
@@ -58,6 +59,15 @@ Note: a plain Alt keypress cannot be a trigger — terminals send it as the ESC
 byte, so it is indistinguishable from Escape.
 - `logPrompts` — default `true`: every finished dictation is appended to
 `~/.local/share/pi-speak/prompts.jsonl` (local only). Set `false` to disable.
+- `wakeOnSound` — default `false`: **no hotkey needed**. A cheap mic monitor
+(one ffmpeg, RMS per ~100 ms) waits for sustained sound (`wakeMs`, default
+250 ms above `wakeDb`, default −45 dB) and starts transcribing on the fly —
+the last 1.5 s of audio are pre-fed so your first word isn't clipped — and
+`quietMs` of silence sends, even while the agent runs. The shortcut pauses/
+resumes the listener; ESC discards the current utterance. **Needs a `/reload`
+to start/stop.** Opt-in with eyes open: the mic is read continuously (levels
+only until sound), so noise can produce garbage prompts — only actual words
+are sent. A widget line shows when the listener is armed.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` work as fallbacks.
 

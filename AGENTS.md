@@ -65,6 +65,14 @@ ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", confi
    misrecognitions into `context` biasing candidates — the review is manual/approved,
    never auto-applied. Local only; never ship it anywhere.
 
+6b. **wakeOnSound is a trigger gate, not always-on ASR.** A persistent ffmpeg captures
+   the mic; the extension computes RMS per chunk and only spawns tasr after `wakeMs`
+   (default 250) of sound above `wakeDb` (default −45). The last 1.5 s of audio live in
+   a ring buffer and are pre-fed into tasr at cycle start, so the wake trigger doesn't
+   clip the first word. tasr runs only while someone speaks; the mic streams levels
+   otherwise. Pause = mic torn down entirely. Never replace the ring-buffer prefeed
+   with "start recording on trigger" — that clips the first syllable.
+
 7. **Models live outside the repo**: `~/.cache/tinyasr/{en.tzf,silero_vad.onnx}`
    (git must not carry 30+ MB blobs). `setup.sh` downloads + builds; the
    extension self-heals by running it when `target/release/tasr` is missing.
