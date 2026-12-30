@@ -59,6 +59,12 @@ ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", confi
    the agent is streaming unless you pass `deliverAs`** — we always pass
    `{ deliverAs: "steer" }`: ignored when idle, steers mid-run when busy.
 
+6. **Prompt log feeds vocabulary mining.** Every finished dictation is appended to
+   `~/.local/share/pi-speak/prompts.jsonl` (`ts`, `text`, `silenceMs`; config
+   `logPrompts: false` disables). It exists so an LLM review can mine likely
+   misrecognitions into `context` biasing candidates — the review is manual/approved,
+   never auto-applied. Local only; never ship it anywhere.
+
 7. **Models live outside the repo**: `~/.cache/tinyasr/{en.tzf,silero_vad.onnx}`
    (git must not carry 30+ MB blobs). `setup.sh` downloads + builds; the
    extension self-heals by running it when `target/release/tasr` is missing.

@@ -14,7 +14,9 @@
  *
  * Config: ~/.config/pi-speak/config.json — keys: quietMs, device, context, key (the
  * activation shortcut(s): one pi key-syntax string or an array, e.g. ["alt+v",
- * "ctrl+space"]; needs a /reload to change). quietMs/device/context are read on every
+ * "ctrl+space"]; needs a /reload to change), logPrompts (default true — append every
+ * dictation to ~/.local/share/pi-speak/prompts.jsonl for vocabulary mining).
+ * quietMs/device/context are read on every
  * dictation — edits apply on the next dictation without a reload. Env vars
  * SPEAK_QUIET_MS / SPEAK_DEVICE / SPEAK_CONTEXT work as fallbacks.
  */
@@ -40,6 +42,7 @@ interface SpeakConfig {
   quietMs: number;
   device?: string;
   context?: string;
+  logPrompts: boolean;
 }
 
 // Raw config read without a context (needed for the shortcut key at load time).
@@ -62,16 +65,19 @@ function readConfig(ctx: ExtensionContext): SpeakConfig {
       quietMs: quietMs(raw.quietMs, quietMs(process.env.SPEAK_QUIET_MS, 2500)),
       device: typeof raw.device === "string" ? raw.device : process.env.SPEAK_DEVICE,
       context: typeof raw.context === "string" ? raw.context : process.env.SPEAK_CONTEXT,
+      logPrompts: raw.logPrompts !== false && process.env.SPEAK_LOG_PROMPTS !== "0",
     };
   }
   return {
     quietMs: quietMs(process.env.SPEAK_QUIET_MS, 2500),
     device: process.env.SPEAK_DEVICE,
     context: process.env.SPEAK_CONTEXT,
+    logPrompts: process.env.SPEAK_LOG_PROMPTS !== "0",
   };
 }
 
 let quietMs = 2500; // set per dictation from readConfig(); used by the audio-silence check
+let logPrompts = true; // set per dictation from readConfig(); used in stopAndSend
 
 // --- live widget below the editor (set once per session, updated in place) ---
 class SpeakWidget implements Component {
@@ -126,6 +132,11 @@ let rejectFinal: ((e: Error) => void) | undefined;
 // speech was heard, the message always sends after quietMs of true mic silence.
 
 const LOG = path.join(process.env.HOME ?? "/tmp", ".cache", "pi-speak.log");
+const PROMPTS_LOG = path.join(
+  process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share"),
+  "pi-speak",
+  "prompts.jsonl",
+);
 function log(msg: string): void {
   try {
     fs.appendFileSync(LOG, `${new Date().toISOString()} ${msg}\n`);
@@ -176,6 +187,16 @@ async function stopAndSend(ctx: ExtensionContext): Promise<void> {
     speakWidget.clear();
     if (!(e instanceof Error && e.message === "cancelled")) ctx.ui.notify(`speak: ${(e as Error).message}`, "error");
     return;
+  }
+  const silenceMs = Math.round(Math.max(0, lastT - lastEnd) * 1000);
+  if (logPrompts && text) {
+    // Local-only prompt log for later vocabulary mining by an LLM review.
+    try {
+      fs.mkdirSync(path.dirname(PROMPTS_LOG), { recursive: true });
+      fs.appendFileSync(PROMPTS_LOG, `${JSON.stringify({ ts: new Date().toISOString(), text, silenceMs })}\n`);
+    } catch {
+      /* diagnostics only */
+    }
   }
   cleanup();
   speakWidget.clear();
@@ -244,6 +265,7 @@ async function speak(ctx: ExtensionContext): Promise<void> {
   lastEnd = 0;
   const cfg = readConfig(ctx);
   quietMs = cfg.quietMs;
+  logPrompts = cfg.logPrompts;
   try {
     await ensureBuilt(ctx);
 

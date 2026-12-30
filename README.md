@@ -56,6 +56,8 @@ string or an array, e.g. `["alt+v", "ctrl+space"]`. **Needs a `/reload` to
 change** — unlike the others, shortcuts are registered once at extension load.
 Note: a plain Alt keypress cannot be a trigger — terminals send it as the ESC
 byte, so it is indistinguishable from Escape.
+- `logPrompts` — default `true`: every finished dictation is appended to
+`~/.local/share/pi-speak/prompts.jsonl` (local only). Set `false` to disable.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` work as fallbacks.
 
@@ -69,6 +71,17 @@ dictation, ~0.16 s model load) → JSON events on stdout (live partials,
 end-of-turn scores, final text) → `pi.sendUserMessage`. The "cleanup" is the
 model's own full-context second pass over the finished recording, plus context
 biasing from the config `context`. No external services, no Python.
+
+## Mining your prompt log for vocabulary
+
+`~/.local/share/pi-speak/prompts.jsonl` accumulates every dictation (local
+only, one JSON object per line: `ts`, `text`, `silenceMs`). Open a pi session
+and ask the agent to review it for likely misrecognitions — words inconsistent
+with their context (the "vllam"→"vLLM", "demon"→"daemon" class), especially
+technical terms you use often. Approve the corrections, add them to the
+`context` config key, and biasing favors them from then on. The review is
+manual on purpose: an LLM silently editing your bias list would corrupt it
+quietly.
 
 `stt.py` is the older whisper-based transcriber, kept as a standalone tool for
 file transcription (see `AGENTS.md`).
