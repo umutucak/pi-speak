@@ -379,6 +379,7 @@ function stopMic(): void {
 }
 
 function stopWake(ctx: ExtensionContext, why: string): void {
+  if (!wakeActive) return; // already stopped (e.g. the mic close handler ran first)
   wakeActive = false;
   wakePaused = false;
   cancelCurrent();
@@ -414,7 +415,9 @@ async function startWake(ctx: ExtensionContext): Promise<void> {
     { stdio: ["ignore", "pipe", "ignore"] },
   );
   await new Promise((r) => setTimeout(r, 300));
-  if (mic.exitCode !== null) throw new Error(`mic failed to open (device ${cfg.device ?? "default"})`);
+  // The close handler can null mic during this wait (mic off at hardware level →
+  // ffmpeg exits instantly) — treat that as a failed open, don't touch mic.exitCode.
+  if (!mic || mic.exitCode !== null) throw new Error(`mic failed to open (device ${cfg.device ?? "default"})`);
   ringPos = 0;
   rmsWindows = 0;
   mic.stdout!.on("data", (chunk: Buffer) => onMicData(ctx, chunk));
@@ -560,7 +563,7 @@ async function speak(ctx: ExtensionContext): Promise<void> {
         { stdio: ["ignore", "pipe", "ignore"] },
       );
       await new Promise((r) => setTimeout(r, 300));
-      if (mic.exitCode !== null) throw new Error(`mic failed to open (device ${cfg.device ?? "default"})`);
+      if (!mic || mic.exitCode !== null) throw new Error(`mic failed to open (device ${cfg.device ?? "default"})`);
       mic.stdout!.on("data", (chunk: Buffer) => onMicData(ctx, chunk));
       mic.on("close", () => {
         mic = undefined;
