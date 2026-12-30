@@ -47,7 +47,7 @@ the next Alt+V without a reload:
 { "quietMs": 2500, "device": "default", "context": "pi;vLLM;strata", "key": "alt+v" }
 ```
 
-- `quietMs` — silence that ends the recording (default `2500`; raise it if it
+- `quietMs` — true mic silence (audio seconds) that ends the recording (default `2500`; raise it if it
 cuts you off while thinking, lower it if sending feels slow; clamped 300–15000)
 - `device` — ALSA mic name (`aplay -l` lists them)
 - `context` — `";"`-separated vocabulary biasing

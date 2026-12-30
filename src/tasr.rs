@@ -14,7 +14,7 @@
 use std::io::{Read, Write};
 use std::time::Instant;
 
-use tinyasr::{Event, Models, Options, Session, DEFAULT_CONTEXT_SCORE, SAMPLE_RATE};
+use tinyasr::{Event, Models, Options, Session, Word, DEFAULT_CONTEXT_SCORE, SAMPLE_RATE};
 
 fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -38,14 +38,21 @@ fn join<'a>(ws: impl Iterator<Item = &'a tinyasr::Word>) -> String {
     ws.map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")
 }
 
-fn emit_event(ev: &Event) {
+fn emit_event(ev: &Event, t: f32, speech_end: f32) {
     match ev {
-        Event::Partial { open, tail } => {
-            emit(&format!("{{\"type\":\"partial\",\"text\":\"{}\"}}", esc(&join(open.iter().chain(tail)))))
-        }
-        Event::Eou { at, p } => emit(&format!("{{\"type\":\"eou\",\"at\":{at:.2},\"p\":{p:.3}}}")),
-        Event::Commit(ws) => emit(&format!("{{\"type\":\"commit\",\"text\":\"{}\"}}", esc(&join(ws.iter())))),
-        Event::Replace(ws) => emit(&format!("{{\"type\":\"replace\",\"text\":\"{}\"}}", esc(&join(ws.iter())))),
+        Event::Partial { open, tail } => emit(&format!(
+            "{{\"type\":\"partial\",\"text\":\"{}\",\"t\":{t:.2},\"end\":{speech_end:.2}}}",
+            esc(&join(open.iter().chain(tail)))
+        )),
+        Event::Eou { at, p } => emit(&format!("{{\"type\":\"eou\",\"at\":{at:.2},\"p\":{p:.3},\"t\":{t:.2}}}")),
+        Event::Commit(ws) => emit(&format!(
+            "{{\"type\":\"commit\",\"text\":\"{}\",\"t\":{t:.2},\"end\":{speech_end:.2}}}",
+            esc(&join(ws.iter()))
+        )),
+        Event::Replace(ws) => emit(&format!(
+            "{{\"type\":\"replace\",\"text\":\"{}\",\"t\":{t:.2},\"end\":{speech_end:.2}}}",
+            esc(&join(ws.iter()))
+        )),
     }
 }
 
@@ -72,6 +79,10 @@ fn main() -> Result<(), String> {
     let chunk = models.chunk_ms() as usize * SAMPLE_RATE as usize / 1000;
     let t_decode = Instant::now();
     let mut words: Vec<tinyasr::Word> = Vec::new();
+    let mut received: usize = 0; // samples read from stdin (audio position)
+    let mut speech_end: f32 = 0.0; // audio time of the newest word seen
+    let mut last_tick: f32 = -1.0;
+    let pos = |received: usize| received as f32 / SAMPLE_RATE as f32;
 
     let mut pending: Vec<u8> = Vec::new();
     let mut samples: Vec<f32> = Vec::new();
@@ -86,13 +97,29 @@ fn main() -> Result<(), String> {
         samples.extend(pending[..complete].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())));
         pending.drain(..complete);
         while samples.len() >= chunk {
+            received += chunk;
             for ev in session.push(&samples[..chunk]) {
-                if let Event::Commit(ws) = &ev {
-                    words.extend(ws.clone());
+                let all = match &ev {
+                    Event::Partial { open, tail } => Some(Box::new(open.iter().chain(tail)) as Box<dyn Iterator<Item = &Word>>),
+                    Event::Commit(ws) | Event::Replace(ws) => Some(Box::new(ws.iter()) as Box<dyn Iterator<Item = &Word>>),
+                    Event::Eou { .. } => None,
+                };
+                if let Some(all) = all {
+                    for w in all {
+                        speech_end = speech_end.max(w.end);
+                    }
                 }
-                emit_event(&ev);
+                if let Event::Commit(ws) | Event::Replace(ws) = &ev {
+                    words.extend(ws.clone()); // final text: committed words only
+                }
+                emit_event(&ev, pos(received), speech_end);
             }
             samples.drain(..chunk);
+        }
+        // Silence ticks: let the host measure audio-time silence while no words arrive.
+        if pos(received) - last_tick >= 0.5 {
+            last_tick = pos(received);
+            emit(&format!("{{\"type\":\"tick\",\"t\":{:.2},\"end\":{speech_end:.2}}}", pos(received)));
         }
     }
 

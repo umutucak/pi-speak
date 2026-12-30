@@ -71,7 +71,7 @@ function readConfig(ctx: ExtensionContext): SpeakConfig {
   };
 }
 
-let quietMs = 2500; // set per dictation from readConfig(); used by armQuiet
+let quietMs = 2500; // set per dictation from readConfig(); used by the audio-silence check
 
 // --- live widget below the editor (set once per session, updated in place) ---
 class SpeakWidget implements Component {
@@ -113,32 +113,17 @@ let proc: ChildProcess | undefined;
 let outBuf = "";
 let hadSpeech = false;
 let finishing = false;
-let lastActivity = 0;
-let quietTimer: ReturnType<typeof setTimeout> | undefined;
+let lastT = 0; // audio position (s), from tasr events
+let lastEnd = 0; // audio time of the newest word (s)
 let resolveFinal: ((text: string) => void) | undefined;
 let rejectFinal: ((e: Error) => void) | undefined;
 
-function clearTimer(): void {
-  if (quietTimer) {
-    clearTimeout(quietTimer);
-    quietTimer = undefined;
-  }
-}
 
-// Reliability over latency: send after a fixed window of total silence, no score gate —
-// measured EOU probabilities overlap between finals (0.74–0.79) and thinking pauses
-// (0.54–0.76), so p cannot separate them. Any tasr event re-arms the window (trailing
-// tail partials arrive after speech stops). Once speech was heard, the message always
-// lands within ~QUIET_MS + tail-drain of the speaker stopping.
-function armQuiet(ctx: ExtensionContext): void {
-  clearTimer();
-  quietTimer = setTimeout(() => {
-    if (!finishing && hadSpeech && Date.now() - lastActivity >= quietMs) {
-      log("auto-send (quiet window)");
-      void stopAndSend(ctx);
-    }
-  }, quietMs + 20);
-}
+// Reliability + speed: auto-send is measured in AUDIO time, not wall time — tasr events
+// carry the audio position (t) and the newest word end (end); decode-lag partials after
+// speech stops don't inflate anything because silence = t - end in audio seconds. Ticks
+// (every 0.5 s of streamed audio) keep the check running while no words arrive. Once
+// speech was heard, the message always sends after quietMs of true mic silence.
 
 const LOG = path.join(process.env.HOME ?? "/tmp", ".cache", "pi-speak.log");
 function log(msg: string): void {
@@ -150,7 +135,6 @@ function log(msg: string): void {
 }
 
 function cleanup(): void {
-  clearTimer();
   rec?.kill("SIGKILL");
   rec = undefined;
   proc = undefined;
@@ -173,7 +157,6 @@ function cancel(ctx: ExtensionContext): void {
 async function stopAndSend(ctx: ExtensionContext): Promise<void> {
   if (finishing || !busy) return;
   finishing = true;
-  clearTimer();
   rec?.kill("SIGKILL");
   rec = undefined;
   proc?.stdin.end(); // EOF → tasr runs the second pass and emits "final"
@@ -209,28 +192,29 @@ async function stopAndSend(ctx: ExtensionContext): Promise<void> {
 }
 
 function onLine(ctx: ExtensionContext, line: string): void {
-  let ev: { type: string; text?: string; p?: number };
+  let ev: { type: string; text?: string; p?: number; at?: number; t?: number; end?: number };
   try {
     ev = JSON.parse(line);
   } catch {
     return;
   }
+  if (typeof ev.t === "number") lastT = ev.t;
+  if (typeof ev.end === "number") {
+    lastEnd = ev.end;
+    if (ev.end > 0) hadSpeech = true;
+  }
   if (ev.type === "partial") {
-    lastActivity = Date.now();
     const text = (ev.text ?? "").trim();
     if (text) hadSpeech = true;
-    speakWidget.set([text ? `  ● ${text}…` : "  ● listening…", "  alt+v send · esc cancel"]);
-    if (hadSpeech) armQuiet(ctx);
-    return;
-  }
-  if (ev.type === "final") {
+    speakWidget.set([text ? `  ● ${text}…` : "  ● listening…", "  shortcut send · esc cancel"]);
+  } else if (ev.type === "final") {
     resolveFinal?.((ev.text ?? "").trim());
-    return;
-  }
-  if (ev.type === "eou" && !finishing) {
-    lastActivity = Date.now();
+  } else if (ev.type === "eou") {
     log(`eou p=${ev.p} at=${ev.at}`);
-    if (hadSpeech) armQuiet(ctx);
+  }
+  if (hadSpeech && !finishing && (lastT - lastEnd) * 1000 >= quietMs) {
+    log(`auto-send (audio silence ${(lastT - lastEnd).toFixed(2)}s)`);
+    void stopAndSend(ctx);
   }
 }
 
@@ -256,7 +240,8 @@ async function speak(ctx: ExtensionContext): Promise<void> {
   busy = true;
   hadSpeech = false;
   finishing = false;
-  lastActivity = Date.now();
+  lastT = 0;
+  lastEnd = 0;
   const cfg = readConfig(ctx);
   quietMs = cfg.quietMs;
   try {
