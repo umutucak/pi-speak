@@ -27,10 +27,13 @@ the next dictation, no reload — except `key`):
   send it as the ESC byte).
 - `logPrompts` — default `true`; appends every dictation (text + measured silence)
   to `~/.local/share/pi-speak/prompts.jsonl`.
-- `wakeOnSound` (default false; needs `/reload` to start/stop) — no hotkey: an RMS
+- `wakeOnSound` (default false) — no hotkey: an RMS
   monitor (`wakeDb` default −45, `wakeMs` default 250) triggers the ASR cycle on
   sustained sound; the last 1.5 s of audio are pre-fed so nothing is clipped. The
   shortcut pauses/resumes; the widget shows when the listener is armed.
+  **`/speak-mode`** (optional arg `voice` or `manual`, else toggle) switches between
+  full-voice and manual modes mid-session and writes `wakeOnSound` back to the
+  config, so the next session starts in the chosen mode — no /reload needed.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` are fallbacks.
 

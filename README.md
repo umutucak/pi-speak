@@ -64,10 +64,15 @@ byte, so it is indistinguishable from Escape.
 250 ms above `wakeDb`, default −45 dB) and starts transcribing on the fly —
 the last 1.5 s of audio are pre-fed so your first word isn't clipped — and
 `quietMs` of silence sends, even while the agent runs. The shortcut pauses/
-resumes the listener; ESC discards the current utterance. **Needs a `/reload`
-to start/stop.** Opt-in with eyes open: the mic is read continuously (levels
+resumes the listener; ESC discards the current utterance. Opt-in with eyes open: the mic is read continuously (levels
 only until sound), so noise can produce garbage prompts — only actual words
 are sent. A widget line shows when the listener is armed.
+
+**`/speak-mode`** — toggle between full-voice (wake on sound) and manual
+(hotkey) dictation mid-session: `/speak-mode`, or force one with
+`/speak-mode voice` / `/speak-mode manual`. The choice is written back to
+`wakeOnSound` in the config, so the next session starts in the same mode —
+no `/reload` needed.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` work as fallbacks.
 

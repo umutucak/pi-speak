@@ -24,6 +24,10 @@
  * change), logPrompts, wakeOnSound + wakeDb + wakeMs (listener starts with the
  * session; needs a /reload to change). quietMs/device/context/logPrompts are read
  * every cycle. Env vars SPEAK_QUIET_MS / SPEAK_DEVICE / SPEAK_CONTEXT are fallbacks.
+ *
+ * `/speak-mode` (optional arg: voice|manual, else toggle) switches between the two
+ * modes mid-session and writes `wakeOnSound` back to the config, so the next session
+ * starts in the chosen mode without a /reload.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -154,6 +158,18 @@ function log(msg: string): void {
   } catch {
     /* diagnostics only */
   }
+}
+
+function writeConfigKey(key: string, value: unknown): void {
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+  } catch {
+    /* no config yet — start one */
+  }
+  raw[key] = value;
+  fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+  fs.writeFileSync(CONFIG_PATH, `${JSON.stringify(raw, null, 2)}\n`);
 }
 
 const PROMPTS_LOG = path.join(
@@ -407,6 +423,41 @@ async function startWake(ctx: ExtensionContext): Promise<void> {
   speakWidget.set(["  ○ waiting for voice…"]);
 }
 
+// Switch between full-voice (wake on sound) and manual (hotkey) modes. Persists
+// wakeOnSound to the config so the next session starts in the chosen mode.
+async function setMode(ctx: ExtensionContext, voice: boolean): Promise<void> {
+  if (voice === wakeActive) {
+    ctx.ui.notify(voice ? "pi-speak: already in full-voice mode" : "pi-speak: already in manual mode", "info");
+    return;
+  }
+  writeConfigKey("wakeOnSound", voice);
+  cancelCurrent();
+  stopMic();
+  speakWidget.clear();
+  if (!voice) {
+    wakeActive = false; // before stopMic: the mic close handler must not see wake mode
+    wakePaused = false;
+    failCount = 0;
+    cancelCurrent();
+    stopMic();
+    speakWidget.clear();
+    ctx.ui.notify("pi-speak: manual mode — hotkey or /speak to dictate", "info");
+    return;
+  }
+  wakeActive = true;
+  wakePaused = false;
+  failCount = 0;
+  cancelCurrent();
+  stopMic();
+  log("wake listener starting (mode toggle)");
+  try {
+    await startWake(ctx);
+    ctx.ui.notify("pi-speak: full-voice mode — just talk", "info");
+  } catch (e) {
+    stopWake(ctx, e instanceof Error ? e.message : String(e));
+  }
+}
+
 function onLine(ctx: ExtensionContext, line: string): void {
   let ev: { type: string; text?: string; p?: number; at?: number; t?: number; end?: number };
   try {
@@ -530,6 +581,14 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("speak", {
     description: describe,
     handler: (_args, ctx) => void speak(ctx),
+  });
+  pi.registerCommand("speak-mode", {
+    description: "Dictation mode: full-voice (auto on sound) ↔ manual (hotkey); arg voice|manual, else toggle",
+    handler: (args, ctx) => {
+      const a = (args ?? "").trim().toLowerCase();
+      const voice = a ? ["voice", "wake", "full", "on"].includes(a) : !wakeActive;
+      void setMode(ctx, voice);
+    },
   });
   pi.on("session_start", (_event, ctx) => {
     if (!ctx.hasUI || inputHooked) return;
