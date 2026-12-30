@@ -19,11 +19,11 @@ pi:   (sees) "Can you check why the build is failing on the CI pipeline?"
 Punctuation, capitalization and casing come from the model's built-in
 full-context second pass — **no LLM cleanup call**, so it never touches your
 session's prompt cache. To bias recognition toward your vocabulary (`vLLM`,
-project names, jargon), set `SPEAK_CONTEXT` to a `";"`-separated list, e.g. in
-`~/.bashrc`:
+project names, jargon), set `context` in the config file
+(`~/.config/pi-speak/config.json`) to a `";"`-separated list:
 
-```bash
-export SPEAK_CONTEXT="pi;vLLM;sherpa;nemochonk;strata"
+```json
+{ "context": "pi;vLLM;sherpa;nemochonk;strata" }
 ```
 
 ## Setup

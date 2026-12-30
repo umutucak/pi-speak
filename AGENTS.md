@@ -1,9 +1,9 @@
 # pi-speak — dictate prompts into pi
 
-Alt+V (or `/speak`) → record mic → on-device tinyasr STT (auto-ends on
-end-of-turn) → **sent immediately** via `pi.sendUserMessage`. No LLM cleanup
+Alt+V (or `/speak`) → record mic → on-device tinyasr STT (auto-sends after a quiet
+window) → **sent immediately** via `pi.sendUserMessage`. No LLM cleanup
 step: the model's built-in full-context second pass provides punctuation,
-casing and accuracy; `SPEAK_CONTEXT` biases vocabulary.
+casing and accuracy; config `context` biases vocabulary.
 
 ## Working rules
 
@@ -14,10 +14,10 @@ casing and accuracy; `SPEAK_CONTEXT` biases vocabulary.
 ## Pipeline
 
 ```
-ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", SPEAK_DEVICE overrides)
+ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", config "device" overrides)
   → tasr (Rust, src/tasr.rs, one-shot per dictation; tinyasr INT4 Zipformer, ~/.cache/tinyasr/en.tzf)
-  → JSON lines on stdout: partial / eou / final
-  → extension auto-ends after SPEAK_QUIET_MS (2500) of total silence
+  → JSON lines on stdout: partial / eou / tick / final (all carry audio position t; word events carry end)
+  → extension auto-sends when t - end ≥ config quietMs (true mic silence, audio seconds)
   → pi.sendUserMessage(text)   # if editor had text, it's prepended and both are sent
 ```
 
@@ -27,17 +27,19 @@ ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", SPEAK
    beam=4 re-decode over the whole recording — punctuation/casing come from it.
    Never add an LLM cleanup call: it was removed deliberately because it
    wrecked the session's prompt/KV cache and cost 1.5 s per dictation.
-   Context biasing (`Session::set_context_phrases`, env `SPEAK_CONTEXT`,
+   Context biasing (`Session::set_context_phrases`, config "context",
    ";"-separated) is the vocabulary lever ("vllam"→"vLLM" class).
 
-2. **Auto-send is a quiet window, not a score gate.** The extension sends after
-   `SPEAK_QUIET_MS` (default 2500) of total silence once speech was heard; every
-   tasr event re-arms the window (tail partials drain after speech stops, so the
-   real feel is ~3–4 s). The model's EOU head is logged
-   (`~/.cache/pi-speak.log`) but NOT used as a gate: measured on Umut's voice,
-   its probabilities overlap — real finals 0.74–0.79, thinking pauses 0.54–0.76 —
-   so no threshold is reliable. Umut explicitly prefers reliability over speed.
-   Alt+V force-sends immediately.
+2. **Auto-send is a quiet window in AUDIO time, not a score gate.** The extension sends when
+   `t - end ≥ quietMs` (default 2500): the audio position minus the newest word's end, both
+   carried by every tasr event; `tick` events (every 0.5 s of streamed audio) keep the check
+   alive during silence. This measures true mic silence — decode-lag partials after speech
+   stops cannot inflate it (the earlier event-time version felt like 3–4 s despite 2.5 s
+   config for exactly that reason). The EOU head is logged (`~/.cache/pi-speak.log`) but NOT
+   used as a gate: measured on Umut's voice, its probabilities overlap — real finals
+   0.74–0.79, thinking pauses 0.54–0.76 — so no threshold is reliable. Umut explicitly
+   prefers reliability over speed; with honest measurement the window can be short AND
+   reliable. Any registered shortcut (config `key`) force-sends immediately.
 
 3. **One-shot, no daemon — deliberately.** The old whisper daemon existed
    because whisper's load was ~0.7 s. tinyasr loads in ~0.16 s, so per-dictation
