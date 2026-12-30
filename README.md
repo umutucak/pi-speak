@@ -2,35 +2,56 @@
 
 Dictate your prompts to `pi` instead of typing them.
 
-Press **Alt+R**, speak, press **SPACE** — your words are transcribed locally using [faster-whisper](https://pypi.org/project/faster-whisper/), cleaned up (fillers gone, punctuation and question marks fixed, tech terms like `LD_LIBRARY_PATH` and "VS Code" spelled right) by the model you are currently conversing with, and sent straight into the conversation.
+Press **Alt+V** (or `/speak`) and talk. Transcription is fully on-device
+([tinyasr](https://github.com/dkaraush/tinyasr), INT4 Zipformer, ~32 MB), and the
+recording **ends itself**: the model's end-of-turn head detects when you stopped
+talking. Live text appears below the editor while you speak.
+
+- **Alt+V** again — stop and send immediately (skip the end-of-turn wait)
+- **ESC** — cancel
 
 ```
-you:  "alt+r ... can you check why the build is failing on the ci pipeline? ... space"
+you:  "alt+v ... can you check why the build is failing on the ci pipeline? (pause)"
 pi:   (sees) "Can you check why the build is failing on the CI pipeline?"
+```
+
+Punctuation, capitalization and casing come from the model's built-in
+full-context second pass — **no LLM cleanup call**, so it never touches your
+session's prompt cache. To bias recognition toward your vocabulary (`vLLM`,
+project names, jargon), set `SPEAK_CONTEXT` to a `";"`-separated list, e.g. in
+`~/.bashrc`:
+
+```bash
+export SPEAK_CONTEXT="pi;vLLM;sherpa;nemochonk;strata"
 ```
 
 ## Setup
 
-Requires [ffmpeg](https://ffmpeg.org/download.html) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-
-Install it as a pi package:
+Requires [ffmpeg](https://ffmpeg.org/download.html) and a Rust toolchain
+(`cargo`).
 
 ```bash
-pi install git:github.com/umutucak/pi-speak
+pi install ~/path/to/pi-speak   # local path — pi loads it in place, no copy
+./setup.sh                      # model (~32 MB) + VAD into ~/.cache/tinyasr, builds the tasr binary
 ```
 
-The Python venv builds itself on first use (one-time, a few seconds). Transcription is CPU-only — no GPU or CUDA needed; `base.en` int8 runs near real-time on a modern CPU.
+(Without `setup.sh`, the first dictation runs it for you.)
 
-The whisper model (~140 MB) downloads itself on first use.
+Point `SPEAK_DEVICE` at your mic if it isn't the system default — an ALSA name
+on Linux (`aplay -l` lists them). Tuning: `SPEAK_EOU_P` (end-of-turn score
+threshold, default `0.75`; raise it if it cuts you off, lower it if it waits too
+long) and `SPEAK_EOU_GRACE_MS` (default `650`).
 
-Point `SPEAK_DEVICE` at your mic if it isn't the system default — an ALSA name on Linux (`aplay -l` lists them), a device index on macOS, a device name on Windows.
-
-Works on Linux, haven't tested on macOS or Windows.
+Works on Linux; untested on macOS (add an avfoundation branch to `FFMPEG_INPUT`
+in `extensions/speak.ts`).
 
 ## How it works
 
-`ffmpeg` (mic → 16 kHz mono PCM) → `stt.py` (whisper `base.en` int8, CPU; the model loads once per pi session and stays warm) → one small LLM call with a strict "clean but don't rewrite" prompt → `pi.sendUserMessage`. No external services, ~200 lines total.
+`ffmpeg` (mic → 16 kHz f32le) piped into `tasr` (Rust, this repo — one-shot per
+dictation, ~0.16 s model load) → JSON events on stdout (live partials,
+end-of-turn scores, final text) → `pi.sendUserMessage`. The "cleanup" is the
+model's own full-context second pass over the finished recording, plus context
+biasing from `SPEAK_CONTEXT`. No external services, no Python.
 
-The cleanup pass runs on **whatever model your pi session is currently using** — no extra model to install or configure. Switch models in pi and the cleanup quality switches with it.
-
-See `AGENTS.md` for the internals, gotchas, and tuning notes.
+`stt.py` is the older whisper-based transcriber, kept as a standalone tool for
+file transcription (see `AGENTS.md`).

@@ -1,0 +1,18 @@
+[package]
+name = "pi-speak"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0"
+description = "Voice dictation for pi, powered by tinyasr (INT4 Zipformer, on-device)"
+
+[[bin]]
+name = "tasr"
+path = "src/tasr.rs"
+
+[dependencies]
+tinyasr = { git = "https://github.com/dkaraush/tinyasr" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

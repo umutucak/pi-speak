@@ -1,11 +1,11 @@
 {
   "name": "pi-speak",
-  "version": "0.1.0",
-  "description": "Dictate prompts into pi: local whisper transcription, cleaned and sent as a message to the used model.",
+  "version": "0.2.0",
+  "description": "Dictate prompts into pi: on-device tinyasr transcription with in-model second-pass cleanup, sent as a message.",
   "keywords": ["pi-package"],
   "license": "GPL-3.0",
   "pi": {
-    "extensions": ["./index.ts"]
+    "extensions": ["./extensions/speak.ts"]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

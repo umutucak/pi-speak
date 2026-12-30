@@ -1,6 +1,9 @@
 # pi-speak — dictate prompts into pi
 
-Alt+R (or `/speak`) → record mic → local whisper STT → LLM cleanup → **sent immediately** via `pi.sendUserMessage`.
+Alt+V (or `/speak`) → record mic → on-device tinyasr STT (auto-ends on
+end-of-turn) → **sent immediately** via `pi.sendUserMessage`. No LLM cleanup
+step: the model's built-in full-context second pass provides punctuation,
+casing and accuracy; `SPEAK_CONTEXT` biases vocabulary.
 
 ## Working rules
 
@@ -11,94 +14,60 @@ Alt+R (or `/speak`) → record mic → local whisper STT → LLM cleanup → **s
 ## Pipeline
 
 ```
-ffmpeg (mic → 16 kHz s16le mono, raw PCM to /tmp; ALSA/AVFoundation/dshow per platform)
-  → whisper daemon (stt.py --serve: faster-whisper base.en, CPU int8, warm for the session)
-  → ctx.modelRegistry.complete() with CLEAN_PROMPT (the session's current model)
+ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", SPEAK_DEVICE overrides)
+  → tasr (Rust, src/tasr.rs, one-shot per dictation; tinyasr INT4 Zipformer, ~/.cache/tinyasr/en.tzf)
+  → JSON lines on stdout: partial / eou / final
+  → extension auto-ends on eou(p ≥ SPEAK_EOU_P, quiet ≥ SPEAK_EOU_GRACE_MS)
   → pi.sendUserMessage(text)   # if editor had text, it's prepended and both are sent
 ```
 
 ## Non-obvious facts (not derivable from the code)
 
-1. **Whisper runs CPU-only, as a session-scoped daemon.** The RTX 3090 is fully
-occupied by local LLM serving (~23.8/24.5 GiB), so CUDA never fits — the GPU
-path was dropped on 2026-11-06. `stt.py --serve` loads base.en int8 once
-(~0.7 s, ~150 MB RAM); the extension spawns it on `pi.on("session_start")` and
-kills it on `session_shutdown`, and the daemon also exits on stdin EOF (parent
-death). Requests are file paths on stdin, exactly one text line out — safe to write while the model is still
-loading (stdin buffers); stt.py prints no banner line, so every line it emits is a reply
-to one request. If a dictation
-finds the daemon dead, `transcribe()` lazily respawns it and falls back to a
-one-shot `stt.py <file>` run on failure.
+1. **tinyasr's "cleanup" is in-model.** `Session::finish` runs a full-context
+   beam=4 re-decode over the whole recording — punctuation/casing come from it.
+   Never add an LLM cleanup call: it was removed deliberately because it
+   wrecked the session's prompt/KV cache and cost 1.5 s per dictation.
+   Context biasing (`Session::set_context_phrases`, env `SPEAK_CONTEXT`,
+   ";"-separated) is the vocabulary lever ("vllam"→"vLLM" class).
 
-2. **python 3.14 dlopen quirk (historical):** setting `os.environ["LD_LIBRARY_PATH"]` at
-runtime does NOT reach `dlopen` — this is why CUDA libs used to be passed via the spawn
-env. Irrelevant now (CPU-only, no CUDA wheels), kept in case a GPU path is re-added.
+2. **End-of-turn (EOU) tuning.** tinyasr emits `{"type":"eou","p":...}` at
+   pauses; p > 0.5 means "speaker finished". The extension requires
+   `p ≥ 0.75` (env `SPEAK_EOU_P`) plus `650 ms` of quiet (`SPEAK_EOU_GRACE_MS`)
+   before auto-sending, reset by any new partial. Raise the threshold if it
+   cuts people off mid-thought; Alt+V always force-sends.
 
-3. **venv layout:** `faster_whisper` lives in `.venv/lib64/...` (a `lib/...` dir exists
-too). Python deps are managed with **uv** (`pyproject.toml` + `uv.lock`); `uv sync`
-reproduces the CPU-only venv. `ensureVenv()` in `index.ts` runs this automatically on
-first use, so a fresh install needs no manual step.
+3. **One-shot, no daemon — deliberately.** The old whisper daemon existed
+   because whisper's load was ~0.7 s. tinyasr loads in ~0.16 s, so per-dictation
+   spawn is cheaper than daemon lifecycle code. Don't re-add a daemon without a
+   measured reason.
 
-4. **Mic (cross-platform via ffmpeg):** input is per-platform — Linux ALSA `default`, macOS AVFoundation `:0`, Windows dshow `Microphone`; override all with `SPEAK_DEVICE`. `ffmpeg` is killed with SIGTERM on SPACE; the file is raw PCM (no header), so no finalization needed. Requires `ffmpeg` on PATH.
+4. **Beam stays 4.** beam=1 (greedy) drops mid-sentence capitalization. 4
+   threads saturate the 5700X3D (7–8× realtime streaming); more threads don't
+   help. Model pack: `en-ru-uk.tzf` (31.9 MiB) — the benchmark's English row.
+   peak RSS ~85 MB.
 
-5. **Cleanup model = whatever model the pi session is on** (via `ctx.modelRegistry.complete(ctx.model, ...)`). Not Ollama, not a fixed model. Quality of cleanup varies with it. The call passes **no reasoning option** and the session thinking level is never injected into extension `complete()` calls — reasoning state comes from pi-ai's per-API defaults, which differ per provider (see "Measured latency").
+5. **Mic:** ffmpeg input is ALSA `default` on Linux; `SPEAK_DEVICE` overrides.
+   ffmpeg is SIGKILLed on end; PCM is piped straight into tasr's stdin, so
+   there is no temp file to finalize or clean.
 
-6. **`pi.sendUserMessage`** is the send path (ExtensionAPI, `dist/core/extensions/types.d.ts`). It's documented in `docs/extensions.md`. If you revert to editor-insert, use `ctx.ui.setEditorText()`.
+6. **`pi.sendUserMessage`** is the send path (ExtensionAPI). **It throws while
+   the agent is streaming unless you pass `deliverAs`** — we always pass
+   `{ deliverAs: "steer" }`: ignored when idle, steers mid-run when busy.
 
-7. **`sendUserMessage` throws while the agent is streaming unless you pass `deliverAs`** — pi's `prompt()` requires `streamingBehavior` (`'steer' | 'followUp'`) mid-run and rejects bare calls (surfaces as "Extension runtime error"). We always pass `{ deliverAs: "steer" }`: ignored when idle, steers mid-run when busy.
-
-## Tuning loop
-
-The cleanup prompt (`CLEAN_PROMPT` in `index.ts`) is the main quality lever. It is deliberately opinionated: filler removal, technical-term repair (with concrete examples), strict punctuation (question marks for every question), no rephrasing. **When a bad transcription case appears, add it as an example in rule 2** — that's the established tuning mechanism.
+7. **Models live outside the repo**: `~/.cache/tinyasr/{en.tzf,silero_vad.onnx}`
+   (git must not carry 30+ MB blobs). `setup.sh` downloads + builds; the
+   extension self-heals by running it when `target/release/tasr` is missing.
 
 ## Testing without pi
 
 ```bash
-cd ~/.pi/agent/extensions/pi-speak
-# record 3 s of mic to raw PCM (add -f/-i args for non-Linux or non-default mics):
-ffmpeg -hide_banner -loglevel error -y -t 3 -f alsa -i default -ar 16000 -ac 1 -f s16le /tmp/test.raw
-# transcribe, one-shot:
-.venv/bin/python stt.py /tmp/test.raw
-# or via the daemon protocol (start serve, write path, read answer):
-printf '/tmp/test.raw\n' | .venv/bin/python stt.py --serve
-# check the extension loads (run from pi's package dir, e.g. `$(npm root -g)/@earendil-works/pi-coding-agent`;
-# PI below = that dir — jiti aliases replace the old node_modules symlinks):
-cd "$(npm root -g)/@earendil-works/pi-coding-agent"
-PI="$PWD" node -e "
-const PI = process.env.PI;
-const { createJiti } = require('jiti');
-const jiti = createJiti(process.cwd() + '/x.js', { interopDefault: true, alias: {
-  '@earendil-works/pi-coding-agent': PI + '/dist/index.js',
-  '@earendil-works/pi-tui': PI + '/node_modules/@earendil-works/pi-tui',
-}});
-const m = jiti(process.env.HOME + '/.pi/agent/extensions/pi-speak/index.ts');
-m.default({registerShortcut:()=>{},registerCommand:()=>{},sendUserMessage:()=>{}});
-console.log('ok');
-"
+cargo build --release
+# record 5 s of mic and transcribe (JSON events on stdout):
+ffmpeg -hide_banner -loglevel error -t 5 -f alsa -i default -ar 16000 -ac 1 -f f32le - | ./target/release/tasr
+# or feed a file:
+ffmpeg -i clip.mp3 -ar 16000 -ac 1 -f f32le - | ./target/release/tasr
 ```
 
-pi-tui is not a global package — it lives inside pi-coding-agent's `node_modules/@earendil-works/`.
-
-## Measured latency (2026-11-05, local endpoint, RTX 3090)
-
-Cleanup LLM step, non-streaming `/v1/chat/completions`, 170 prompt tokens
-(full `CLEAN_PROMPT` + ~30-word raw dictation), request body exactly as
-`ModelRegistry.complete()` produces it:
-
-| reasoning state | Time (2 runs) | Output tokens |
-|---|---|---|
-| thinking OFF (`enable_thinking: false`) — what pi-speak gets | 0.54 / 0.55 s | 41 / 41 |
-| thinking ON (endpoint server default) | 3.10 / 5.53 s | 364 / 657 |
-| thinking ON (explicit kwarg) | 3.23 / 9.68 s | 381 / 1144 |
-
-- The LLM step is the cheapest piece when thinking is off (~0.5 s). The whisper
-  cold load (~0.7 s) is paid once per pi session — the daemon keeps the model
-  warm in RAM; a warm dictation's transcription is ~0.5 s for a few seconds of
-  audio (base.en int8, near real-time on the CPU).
-- The API separates thinking into the message's `reasoning` field
-  (`usage.completion_tokens_details.reasoning_tokens`); `content` stays clean,
-  and pi-ai maps that field to a thinking block which the text filter drops —
-  on this path thinking-on is pure latency, no quality impact.
-- Which state a given session model lands in depends on the provider's
-  per-model defaults — check your own endpoint before assuming cleanup is fast.
-
+`stt.py` (whisper, kept for file transcription) needs its own venv: `uv sync`,
+then `.venv/bin/python stt.py <file.raw>` — see its docstring. It is not part
+of the dictation path anymore.
