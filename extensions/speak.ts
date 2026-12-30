@@ -25,9 +25,11 @@
  * session; needs a /reload to change). quietMs/device/context/logPrompts are read
  * every cycle. Env vars SPEAK_QUIET_MS / SPEAK_DEVICE / SPEAK_CONTEXT are fallbacks.
  *
- * `/speak-mode` (optional arg: voice|manual, else toggle) switches between the two
- * modes mid-session and writes `wakeOnSound` back to the config, so the next session
- * starts in the chosen mode without a /reload.
+ * `/speak-mode` (optional arg: voice|manual, else toggle) or **ctrl+alt+v** switches
+ * between the two modes mid-session and writes `wakeOnSound` back to the config, so
+ * the next session starts in the chosen mode without a /reload. Manual mode flashes
+ * the widget for a few seconds as the switch indicator; full-voice mode shows the
+ * persistent "waiting for voice" line.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -425,6 +427,15 @@ async function startWake(ctx: ExtensionContext): Promise<void> {
 
 // Switch between full-voice (wake on sound) and manual (hotkey) modes. Persists
 // wakeOnSound to the config so the next session starts in the chosen mode.
+let modeFlashTimer: ReturnType<typeof setTimeout> | undefined;
+function flashMode(lines: string[]): void {
+  clearTimeout(modeFlashTimer);
+  speakWidget.set(lines);
+  modeFlashTimer = setTimeout(() => {
+    if (!busy) speakWidget.clear(); // a live cycle has already rewritten the widget
+  }, 4000);
+}
+
 async function setMode(ctx: ExtensionContext, voice: boolean): Promise<void> {
   if (voice === wakeActive) {
     ctx.ui.notify(voice ? "pi-speak: already in full-voice mode" : "pi-speak: already in manual mode", "info");
@@ -441,7 +452,8 @@ async function setMode(ctx: ExtensionContext, voice: boolean): Promise<void> {
     cancelCurrent();
     stopMic();
     speakWidget.clear();
-    ctx.ui.notify("pi-speak: manual mode — hotkey or /speak to dictate", "info");
+    flashMode(["  ○ manual mode — alt+v to dictate"]);
+    ctx.ui.notify("pi-speak: manual mode — alt+v to dictate", "info");
     return;
   }
   wakeActive = true;
@@ -590,6 +602,14 @@ export default function (pi: ExtensionAPI) {
       void setMode(ctx, voice);
     },
   });
+  try {
+    pi.registerShortcut("ctrl+alt+v", {
+      description: "Toggle dictation mode: full-voice ↔ manual",
+      handler: (ctx) => void setMode(ctx, !wakeActive),
+    });
+  } catch {
+    log("ctrl+alt+v shortcut rejected by pi — /speak-mode still works");
+  }
   pi.on("session_start", (_event, ctx) => {
     if (!ctx.hasUI || inputHooked) return;
     inputHooked = true;

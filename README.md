@@ -68,11 +68,12 @@ resumes the listener; ESC discards the current utterance. Opt-in with eyes open:
 only until sound), so noise can produce garbage prompts — only actual words
 are sent. A widget line shows when the listener is armed.
 
-**`/speak-mode`** — toggle between full-voice (wake on sound) and manual
-(hotkey) dictation mid-session: `/speak-mode`, or force one with
+**`/speak-mode`** or **ctrl+alt+v** — toggle between full-voice (wake on sound) and
+manual (hotkey) dictation mid-session: `/speak-mode`, or force one with
 `/speak-mode voice` / `/speak-mode manual`. The choice is written back to
 `wakeOnSound` in the config, so the next session starts in the same mode —
-no `/reload` needed.
+no `/reload` needed. Manual mode flashes the widget ("manual mode") as the
+switch indicator; full-voice shows the persistent "waiting for voice" line.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` work as fallbacks.
 

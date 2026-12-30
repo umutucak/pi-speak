@@ -31,9 +31,12 @@ the next dictation, no reload — except `key`):
   monitor (`wakeDb` default −45, `wakeMs` default 250) triggers the ASR cycle on
   sustained sound; the last 1.5 s of audio are pre-fed so nothing is clipped. The
   shortcut pauses/resumes; the widget shows when the listener is armed.
-  **`/speak-mode`** (optional arg `voice` or `manual`, else toggle) switches between
+**`/speak-mode`** (optional arg `voice` or `manual`, else toggle) or the
+**ctrl+alt+v** shortcut switches between
   full-voice and manual modes mid-session and writes `wakeOnSound` back to the
   config, so the next session starts in the chosen mode — no /reload needed.
+  Manual mode flashes the widget as confirmation; full-voice shows the armed
+  "waiting for voice" line.
 
 Env vars `SPEAK_QUIET_MS` / `SPEAK_DEVICE` / `SPEAK_CONTEXT` are fallbacks.
 
