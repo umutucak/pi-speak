@@ -25,7 +25,7 @@ const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
 const BIN = path.join(ROOT, "target", "release", "tasr");
 const SETUP = path.join(ROOT, "setup.sh");
 const FFMPEG_INPUT = ["-f", "alsa", "-i", process.env.SPEAK_DEVICE ?? "default"];
-const EOU_P = Number(process.env.SPEAK_EOU_P ?? 0.75); // min end-of-turn score to start the grace timer
+const EOU_P = Number(process.env.SPEAK_EOU_P ?? 0.5); // min end-of-turn score to start the grace timer
 const EOU_GRACE_MS = Number(process.env.SPEAK_EOU_GRACE_MS ?? 650); // quiet time after an EOU before auto-send
 
 // --- live widget below the editor (set once per session, updated in place) ---

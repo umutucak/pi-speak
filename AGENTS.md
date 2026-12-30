@@ -32,9 +32,11 @@ ffmpeg (mic → 16 kHz f32le mono, piped — no temp file; ALSA "default", SPEAK
 
 2. **End-of-turn (EOU) tuning.** tinyasr emits `{"type":"eou","p":...}` at
    pauses; p > 0.5 means "speaker finished". The extension requires
-   `p ≥ 0.75` (env `SPEAK_EOU_P`) plus `650 ms` of quiet (`SPEAK_EOU_GRACE_MS`)
-   before auto-sending, reset by any new partial. Raise the threshold if it
-   cuts people off mid-thought; Alt+V always force-sends.
+   `p ≥ 0.5` (env `SPEAK_EOU_P`; the model's own semantic is p > 0.5 = "sentence
+   ends" — 0.75 measured too strict, it blocked real final pauses) plus
+   `650 ms` of quiet (`SPEAK_EOU_GRACE_MS`)
+   before auto-sending, reset by any new partial. Raise the threshold or grace
+   if it cuts people off mid-thought; Alt+V always force-sends.
 
 3. **One-shot, no daemon — deliberately.** The old whisper daemon existed
    because whisper's load was ~0.7 s. tinyasr loads in ~0.16 s, so per-dictation
